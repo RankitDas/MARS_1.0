@@ -1,0 +1,39 @@
+{
+  "image_size": [
+    128,
+    128
+  ],
+  "normalization": "unit",
+  "channel_mean": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "channel_std": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "apply_auxiliary_masks": true,
+  "drop_empty_masks": true,
+  "augmentation": {
+    "horizontal_flip": 0.5,
+    "vertical_flip": 0.0,
+    "rotation_range": 20.0,
+    "translate_range": 0.05,
+    "crop_scale_range": [
+      0.7,
+      1.0
+    ],
+    "brightness_range": [
+      0.8,
+      1.2
+    ],
+    "contrast_range": [
+      0.8,
+      1.2
+    ],
+    "enabled": true
+  },
+  "seed": 42
+}

@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mars-terrain-segmentation"
+version = "0.1.0"
+description = "Mars terrain semantic segmentation with U-Net on the NASA AI4Mars dataset"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { file = "LICENSE" }
+authors = [{ name = "Mars Terrain Segmentation Project" }]
+keywords = ["mars", "semantic-segmentation", "u-net", "tensorflow", "nasa", "ai4mars"]
+
+# Runtime dependencies live in requirements.txt (kept in sync with the
+# notebooks / Colab workflow).
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.4"]
+
+[tool.setuptools]
+packages = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = [
+    "E501",   # long lines are tolerated in the long docstrings
+    "B008",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"notebooks/*.ipynb" = ["E402", "F821"]

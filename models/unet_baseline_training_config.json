@@ -1,0 +1,92 @@
+{
+  "run_name": "unet_baseline",
+  "seed": 42,
+  "epochs": 24,
+  "batch_size": 8,
+  "learning_rate": 0.001,
+  "ce_weight": 0.5,
+  "dice_weight": 0.5,
+  "class_weights": {
+    "0": 0.4552471490265751,
+    "1": 0.43244741521205704,
+    "2": 0.7731081155959555,
+    "3": 2.339197320165413
+  },
+  "class_weight_power": 0.5,
+  "use_measured_weights": false,
+  "early_stopping": 6,
+  "trainable_parameters": 8722260,
+  "split": {
+    "val": {
+      "images": 268,
+      "groups": 179
+    },
+    "train": {
+      "images": 2446,
+      "groups": 1604
+    },
+    "test": {
+      "images": 322,
+      "groups": 284
+    }
+  },
+  "train_frames": 2446,
+  "val_frames": 268,
+  "preload_cache": true,
+  "preprocess_config": {
+    "image_size": [
+      128,
+      128
+    ],
+    "normalization": "unit",
+    "channel_mean": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "channel_std": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "apply_auxiliary_masks": true,
+    "drop_empty_masks": true,
+    "augmentation": {
+      "horizontal_flip": 0.5,
+      "vertical_flip": 0.0,
+      "rotation_range": 20.0,
+      "translate_range": 0.05,
+      "crop_scale_range": [
+        0.7,
+        1.0
+      ],
+      "brightness_range": [
+        0.8,
+        1.2
+      ],
+      "contrast_range": [
+        0.8,
+        1.2
+      ],
+      "enabled": true
+    },
+    "seed": 42
+  },
+  "model_config": {
+    "input_channels": 3,
+    "num_classes": 4,
+    "base_filters": 32,
+    "depth": 4,
+    "kernel_size": 3,
+    "filters_multiplier": 2,
+    "batch_norm": true,
+    "dropout": 0.2,
+    "attention": true,
+    "activation": "relu",
+    "output_activation": "softmax"
+  },
+  "device": "CPU",
+  "duration_seconds": 6397.1,
+  "checkpoint": "C:\\Users\\biswa\\Downloads\\rovernasa\\models\\unet_baseline_best.keras",
+  "final_model": "C:\\Users\\biswa\\Downloads\\rovernasa\\models\\unet_baseline_final.keras"
+}
