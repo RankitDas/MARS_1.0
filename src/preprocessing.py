@@ -142,6 +142,23 @@ class PreprocessConfig:
     drop_empty_masks: bool = True         # skip samples with no labelled pixel
     augmentation: AugmentationConfig = field(default_factory=AugmentationConfig)
     seed: int = 42
+    #: The histogram enhancement that defines the **serving** input
+    #: distribution.  ``{"method": "none"}`` (the default) means "the raw
+    #: NASA frame is what the network expects".  ``{"method": "clahe", ...}``
+    #: means the network was trained on CLAHE-enhanced frames, so an image
+    #: that arrives at inference time must be enhanced the same way before
+    #: it is fed to the network.
+    #:
+    #: The setting is *not* a free-form flag: the training script derives it
+    #: from the dataset it is given (the CLAHE dataset carries its own
+    #: ``clahe_report.json``), so the training distribution and the serving
+    #: distribution can never drift apart.
+    enhancement: Dict[str, object] = field(default_factory=lambda: {"method": "none"})
+    #: True when the images **on disk** already carry the enhancement.  The
+    #: CLAHE dataset stores the enhanced frames, so the loader must not
+    #: enhance them a second time - but an image uploaded to the app is raw
+    #: and therefore *must* be enhanced at inference time.
+    enhancement_preapplied: bool = False
 
     def to_dict(self) -> Dict[str, object]:
         return {
@@ -153,7 +170,24 @@ class PreprocessConfig:
             "drop_empty_masks": self.drop_empty_masks,
             "augmentation": self.augmentation.to_dict(),
             "seed": self.seed,
+            "enhancement": dict(self.enhancement),
+            "enhancement_preapplied": self.enhancement_preapplied,
         }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, object]) -> "PreprocessConfig":
+        data = dict(data)
+        data["image_size"] = tuple(data.get("image_size", DEFAULT_IMAGE_SIZE))  # type: ignore
+        data["channel_mean"] = tuple(data.get("channel_mean", (0, 0, 0)))  # type: ignore
+        data["channel_std"] = tuple(data.get("channel_std", (1, 1, 1)))  # type: ignore
+        aug = data.pop("augmentation", {})
+        # Tolerate configs written by an older version of the code (and
+        # configs that carry keys this version does not know about).
+        known = set(cls.__dataclass_fields__)
+        filtered = {k: v for k, v in data.items() if k in known}
+        cfg = cls(**filtered)  # type: ignore[arg-type]
+        cfg.augmentation = AugmentationConfig.from_dict(aug)  # type: ignore[arg-type]
+        return cfg
 
     @classmethod
     def from_dict(cls, data: Dict[str, object]) -> "PreprocessConfig":
@@ -505,7 +539,37 @@ class PairedAugmenter:
 
 
 # ---------------------------------------------------------------------------
-# 5. Normalisation
+# 5. Histogram enhancement (CLAHE)
+# ---------------------------------------------------------------------------
+def apply_enhancement(image: np.ndarray,
+                      config: PreprocessConfig) -> np.ndarray:
+    """Apply the configured histogram enhancement to a raw RGB frame.
+
+    The enhancement is the contract between the *training* distribution and
+    the *serving* distribution:
+
+    * a model trained on the **CLAHE dataset** expects a CLAHE-enhanced
+      frame.  The enhanced frames are stored on disk, so the training loader
+      does not enhance them again (``enhancement_preapplied`` is true) -
+      but the app and the CLI receive **raw** uploads and therefore *must*
+      enhance them, which is what this function does.
+
+    * a model trained on the **original** dataset has
+      ``enhancement = {"method": "none"}`` and this function is a no-op.
+
+    The import is local so that :mod:`src.preprocessing` stays free of a
+    hard dependency on :mod:`src.enhancement`.
+    """
+    method = str(config.enhancement.get("method", "none") or "none")
+    if method == "none":
+        return image
+    from enhancement import ClaheConfig, apply_clahe
+
+    return apply_clahe(image, ClaheConfig.from_dict(config.enhancement))
+
+
+# ---------------------------------------------------------------------------
+# 6. Normalisation
 # ---------------------------------------------------------------------------
 def normalize_image(image: np.ndarray, config: PreprocessConfig) -> np.ndarray:
     """Scale an image to float32 in a numerically friendly range.
@@ -602,6 +666,13 @@ def prepare_pair(
         rover = load_binary_mask(rover_mask_path) if rover_mask_path else None
         rng_mask = load_binary_mask(range_mask_path) if range_mask_path else None
         mask = apply_auxiliary_masks(mask, rover, rng_mask)
+
+    # The histogram enhancement is a *local* operator, so it has to run on
+    # the native-resolution frame (that is where the CLAHE tiles are
+    # defined).  A dataset whose frames are already enhanced on disk is
+    # flagged with ``enhancement_preapplied`` and is left alone.
+    if not config.enhancement_preapplied:
+        image = apply_enhancement(image, config)
 
     return prepare_arrays(image, mask, config, augmenter)
 

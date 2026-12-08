@@ -32,6 +32,9 @@ Design rules
   measured ≈+0.02 mIoU for 2× cost.
 * Label-prior correction is loaded from ``models/<run>_calibration.json`` when
   present; the sidebar reports whether it is applied.
+* The histogram enhancement of the selected run is applied automatically: a
+  model trained on the CLAHE dataset receives a CLAHE-enhanced frame, an
+  ordinary model receives the raw upload.
 """
 
 from __future__ import annotations
@@ -106,6 +109,19 @@ def list_runs() -> list:
 def list_demo_images() -> list:
     """Sample frames from the processed test split (for the demo mode)."""
     images_dir = PATHS.processed / "test" / "images"
+    if not images_dir.exists():
+        return []
+    return sorted(str(p) for p in images_dir.glob("*"))[:60]
+
+
+@st.cache_data(show_spinner=False)
+def list_clahe_images() -> list:
+    """Sample frames from the CLAHE test split (for the demo mode).
+
+    These are the *stored* enhanced frames, so the demo shows exactly what
+    the CLAHE model was trained on.
+    """
+    images_dir = PATHS.root / "clahe_dataset" / "test" / "images"
     if not images_dir.exists():
         return []
     return sorted(str(p) for p in images_dir.glob("*"))[:60]
@@ -220,6 +236,16 @@ def main() -> None:
                 f"- normalisation: `{bundle.preprocess_config.normalization}`\n"
                 f"- classes: {NUM_CLASSES} (NULL pixels are ignored)"
             )
+            enhancement = str(bundle.preprocess_config.enhancement.get("method", "none"))
+            if enhancement == "clahe":
+                st.markdown(
+                    "- histogram enhancement: **CLAHE** (clip limit "
+                    f"{bundle.preprocess_config.enhancement.get('clip_limit', 2.0)}, "
+                    f"tile grid {bundle.preprocess_config.enhancement.get('tile_grid_size', [8, 8])}) "
+                    "— applied to your upload before segmentation"
+                )
+            else:
+                st.caption("(no histogram enhancement)")
             if getattr(bundle, "is_calibrated", False):
                 st.markdown(
                     "- label-prior correction: **applied** — the per-class "
@@ -254,10 +280,22 @@ def main() -> None:
                 uploaded = st.file_uploader("Mars image", type=ACCEPTED_TYPES)
             else:
                 samples = list_demo_images()
-                if samples:
-                    selected_sample = st.selectbox(
-                        "Sample frame", samples,
-                        format_func=lambda p: Path(p).name)
+                clahe_samples = list_clahe_images()
+                if samples or clahe_samples:
+                    options = {
+                        "Original frames (raw NASA)": samples,
+                        "CLAHE frames (histogram-fixed)": clahe_samples,
+                    }
+                    group = st.selectbox(
+                        "Sample set", list(options.keys()),
+                        help="The CLAHE set holds the stored, enhanced frames.")
+                    available = options[group]
+                    if available:
+                        selected_sample = st.selectbox(
+                            "Sample frame", available,
+                            format_func=lambda p: Path(p).name)
+                    else:
+                        st.info("No frames in this set - build the CLAHE dataset first.")
                 else:
                     st.info("No sample frames found - run the download and split steps first.")
 

@@ -34,6 +34,7 @@ from dataset_config import IGNORE_INDEX, NUM_CLASSES, PATHS  # noqa: E402
 from model import UNetConfig, build_unet  # noqa: E402
 from preprocessing import (  # noqa: E402
     PreprocessConfig,
+    apply_enhancement,
     load_image,
     normalize_image,
     resize_image,
@@ -174,6 +175,17 @@ def load_bundle(models_dir: Path = PATHS.models,
         data = json.loads(training_config_path.read_text(encoding="utf-8"))
         if data.get("model_config"):
             model_config = UNetConfig.from_dict(data["model_config"])
+        # The histogram enhancement is a **per-run** property: a model
+        # trained on the CLAHE dataset expects enhanced frames, the original
+        # model expects raw ones.  ``models/preprocessing_config.json`` is a
+        # single shared file and is therefore overwritten by every run, so
+        # the authoritative value comes from the run's own training config.
+        run_preprocess = data.get("preprocess_config") or {}
+        if run_preprocess.get("enhancement"):
+            preprocess_config.enhancement = dict(run_preprocess["enhancement"])
+            preprocess_config.enhancement_preapplied = bool(
+                run_preprocess.get("enhancement_preapplied", False)
+            )
 
     model = None
     try:
@@ -284,6 +296,12 @@ def preprocess_image_array(image: np.ndarray,
 
     No augmentation is applied - at inference time the image must be treated
     exactly as NASA recorded it.
+
+    The **histogram enhancement** is applied first, at the native resolution,
+    because it is a local operator (the CLAHE tiles are defined in pixels of
+    the frame they are applied to).  A model trained on the CLAHE dataset
+    therefore receives exactly the same kind of image it was trained on,
+    even though the user uploaded a raw frame.
     """
     image = np.asarray(image)
     if image.ndim == 2:
@@ -293,6 +311,7 @@ def preprocess_image_array(image: np.ndarray,
     if image.dtype != np.uint8:
         image = np.clip(image, 0, 255).astype(np.uint8)
 
+    image = apply_enhancement(image, config)
     resized = resize_image(image, config.image_size)
     return normalize_image(resized, config).astype(np.float32)
 

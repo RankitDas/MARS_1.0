@@ -37,6 +37,7 @@ PHASES = [
     "test_phase4",
     "test_phase5",
     "test_phase6",
+    "test_phase8",
 ]
 
 

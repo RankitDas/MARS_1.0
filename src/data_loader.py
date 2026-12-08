@@ -137,6 +137,7 @@ def preload_records(records: Sequence[SampleRecord],
     """
     from preprocessing import (
         apply_auxiliary_masks,
+        apply_enhancement,
         encode_mask,
         load_binary_mask,
         load_image,
@@ -160,6 +161,11 @@ def preload_records(records: Sequence[SampleRecord],
                 range_mask = load_binary_mask(record.range_mask_path) \
                     if record.range_mask_path else None
                 mask = apply_auxiliary_masks(mask, rover, range_mask)
+            # The enhancement runs at the native resolution, exactly like in
+            # ``prepare_pair`` - a dataset whose frames are already enhanced
+            # on disk is left alone.
+            if not config.enhancement_preapplied:
+                image = apply_enhancement(image, config)
             image = resize_image(image, config.image_size)
             mask = resize_mask(mask, config.image_size)
             cache[record.sample_id] = (image, mask)

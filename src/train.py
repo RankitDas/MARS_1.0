@@ -100,6 +100,14 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Where the CSV history is written.")
     parser.add_argument("--run-name", type=str, default="unet_baseline",
                         help="Name of the run (used for the file names).")
+    parser.add_argument("--enhancement", choices=["none", "clahe"], default="none",
+                        help="Histogram enhancement of the input frames. "
+                             "'clahe' expects the dataset to hold CLAHE "
+                             "enhanced images (see src/build_clahe_dataset.py).")
+    parser.add_argument("--enhancement-preapplied", dest="enhancement_preapplied",
+                        action="store_true", default=False,
+                        help="The images on disk are already enhanced, so the "
+                             "loader must not enhance them a second time.")
 
     # -- data ---------------------------------------------------------------
     parser.add_argument("--image-size", type=int, nargs=2, default=[128, 128],
@@ -191,6 +199,27 @@ def train(args: argparse.Namespace) -> Dict[str, object]:
         normalization=args.normalization,
     )
     preprocess_config.augmentation.enabled = bool(args.augmentation)
+
+    # The histogram enhancement is a property of the *dataset*, not a free
+    # flag: when the CLAHE dataset is used, the training script picks up the
+    # exact parameters from the dataset's own report, so the training
+    # distribution and the serving distribution cannot drift apart.
+    if args.enhancement == "clahe":
+        from enhancement import ClaheConfig
+
+        clahe_report = Path(args.processed) / "clahe_report.json"
+        config_dict: Optional[Dict[str, object]] = None
+        if clahe_report.exists():
+            import json
+
+            config_dict = json.loads(clahe_report.read_text(encoding="utf-8")).get("enhancement")
+        preprocess_config.enhancement = ClaheConfig.from_dict(config_dict).to_dict()
+        preprocess_config.enhancement_preapplied = bool(args.enhancement_preapplied)
+        log(f"Histogram enhancement: {preprocess_config.enhancement} "
+            f"(pre-applied on disk: {preprocess_config.enhancement_preapplied})")
+    else:
+        preprocess_config.enhancement = {"method": "none"}
+        preprocess_config.enhancement_preapplied = False
 
     model_config = UNetConfig(
         num_classes=NUM_CLASSES,

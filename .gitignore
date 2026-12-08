@@ -80,9 +80,12 @@ models/*.json  # calibration/training configs are small; keep below if desired
 dataset/raw/
 dataset/interim/
 dataset/processed/
+dataset/processed_selftrain/
 dataset/sample_subset/
 final dataset/
 calibrated/
+clahe_dataset/
+clahe_dataset_smoke/
 msl-images.zip
 msl_synset_words-indexed.txt
 *-calibrated-shuffled.txt
