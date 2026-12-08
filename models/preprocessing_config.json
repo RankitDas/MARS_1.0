@@ -35,5 +35,16 @@
     ],
     "enabled": true
   },
-  "seed": 42
+  "seed": 42,
+  "enhancement": {
+    "method": "clahe",
+    "clip_limit": 2.0,
+    "tile_grid_size": [
+      8,
+      8
+    ],
+    "histogram_equalize": true,
+    "blend": 0.5
+  },
+  "enhancement_preapplied": true
 }

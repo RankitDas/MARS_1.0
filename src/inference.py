@@ -137,6 +137,44 @@ def find_checkpoint(models_dir: Path = PATHS.models,
     )
 
 
+def _resolve_run_preprocess(models_dir: Path, run_name: str) -> Dict[str, object]:
+    """Resolve the histogram enhancement of one run.
+
+    The enhancement is a **per-run** property: a model trained on the CLAHE
+    dataset expects enhanced frames, the original model expects raw ones.
+
+    ``models/preprocessing_config.json`` is a *single* shared file that every
+    training run overwrites, so it cannot be the authority here.  The run's
+    own ``models/<run>_training_config.json`` is:
+
+    * if it carries a ``preprocess_config`` block, that block is
+      authoritative - and a block **without** an ``enhancement`` key means
+      the run predates the feature and was trained on the raw frames, so it
+      defaults to ``{"method": "none"}``;
+    * otherwise (no training config at all) the shared file is the only
+      source available, and it is used as-is.
+    """
+    models_dir = Path(models_dir)
+    config_path = models_dir / f"{run_name}_training_config.json"
+    if config_path.exists():
+        import json
+
+        try:
+            data = json.loads(config_path.read_text(encoding="utf-8"))
+        except Exception:  # pragma: no cover - a broken file must not stop us
+            data = {}
+        run_preprocess = data.get("preprocess_config") or {}
+        if run_preprocess:
+            return {
+                "enhancement": dict(run_preprocess.get("enhancement")
+                                    or {"method": "none"}),
+                "enhancement_preapplied": bool(
+                    run_preprocess.get("enhancement_preapplied", False)
+                ),
+            }
+    return {}
+
+
 def load_bundle(models_dir: Path = PATHS.models,
                 run_name: str = "",
                 checkpoint: Optional[Path] = None,
@@ -175,17 +213,16 @@ def load_bundle(models_dir: Path = PATHS.models,
         data = json.loads(training_config_path.read_text(encoding="utf-8"))
         if data.get("model_config"):
             model_config = UNetConfig.from_dict(data["model_config"])
-        # The histogram enhancement is a **per-run** property: a model
-        # trained on the CLAHE dataset expects enhanced frames, the original
-        # model expects raw ones.  ``models/preprocessing_config.json`` is a
-        # single shared file and is therefore overwritten by every run, so
-        # the authoritative value comes from the run's own training config.
-        run_preprocess = data.get("preprocess_config") or {}
-        if run_preprocess.get("enhancement"):
-            preprocess_config.enhancement = dict(run_preprocess["enhancement"])
-            preprocess_config.enhancement_preapplied = bool(
-                run_preprocess.get("enhancement_preapplied", False)
-            )
+
+    # The histogram enhancement is a per-run property - see
+    # ``_resolve_run_preprocess`` for why the shared file is not the
+    # authority here.
+    resolved = _resolve_run_preprocess(models_dir, run)
+    if resolved:
+        preprocess_config.enhancement = dict(resolved["enhancement"])
+        preprocess_config.enhancement_preapplied = bool(
+            resolved["enhancement_preapplied"]
+        )
 
     model = None
     try:

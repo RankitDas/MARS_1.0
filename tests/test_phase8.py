@@ -199,6 +199,100 @@ def test_the_inference_path_applies_the_enhancement() -> None:
     assert not np.allclose(plain, enhanced)
 
 
+def test_each_run_keeps_its_own_enhancement() -> None:
+    """The shared preprocessing config must not leak into another run.
+
+    ``models/preprocessing_config.json`` is a *single* file that every
+    training run overwrites.  A run that was trained on the raw frames must
+    therefore never inherit the CLAHE setting of a later run - otherwise the
+    app would feed enhanced frames to a model that never saw one.
+    """
+    import json
+
+    from inference import load_bundle
+
+    with tempfile.TemporaryDirectory() as tmp:
+        models = Path(tmp)
+
+        # The shared file belongs to a CLAHE run ...
+        (models / "preprocessing_config.json").write_text(
+            json.dumps({"image_size": [128, 128], "normalization": "unit",
+                        "enhancement": {"method": "clahe"},
+                        "enhancement_preapplied": True}),
+            encoding="utf-8")
+
+        # ... but the older run was trained on the raw frames and has no
+        # ``enhancement`` key in its own config.
+        (models / "old_run_training_config.json").write_text(
+            json.dumps({"run_name": "old_run",
+                        "preprocess_config": {"image_size": [128, 128],
+                                              "normalization": "unit"}}),
+            encoding="utf-8")
+
+        # A dummy checkpoint is enough: the test only inspects the config.
+        (models / "old_run_best.keras").write_bytes(b"not a real model")
+
+        try:
+            bundle = load_bundle(models, run_name="old_run")
+        except Exception:
+            # Loading a dummy checkpoint is expected to fail; the config
+            # resolution must still have happened before that point.
+            pass
+
+        # Re-run the config resolution directly to assert on it.
+        from inference import _resolve_run_preprocess
+
+        resolved = _resolve_run_preprocess(models, "old_run")
+        assert resolved["enhancement"] == {"method": "none"}
+        assert resolved["enhancement_preapplied"] is False
+
+
+def test_a_clahe_run_keeps_its_enhancement() -> None:
+    """The positive case: a CLAHE run reports CLAHE."""
+    import json
+
+    from inference import _resolve_run_preprocess
+
+    with tempfile.TemporaryDirectory() as tmp:
+        models = Path(tmp)
+        (models / "preprocessing_config.json").write_text(
+            json.dumps({"image_size": [128, 128], "normalization": "unit"}),
+            encoding="utf-8")
+        (models / "clahe_run_training_config.json").write_text(
+            json.dumps({"run_name": "clahe_run",
+                        "preprocess_config": {
+                            "image_size": [128, 128], "normalization": "unit",
+                            "enhancement": {"method": "clahe",
+                                            "clip_limit": 2.0},
+                            "enhancement_preapplied": True}}),
+            encoding="utf-8")
+
+        resolved = _resolve_run_preprocess(models, "clahe_run")
+        assert resolved["enhancement"]["method"] == "clahe"
+        assert resolved["enhancement_preapplied"] is True
+
+
+def test_the_run_without_a_training_config_gets_the_shared_one() -> None:
+    """A run with no training config falls back to the shared file.
+
+    ``_resolve_run_preprocess`` returns an empty mapping in that case, which
+    tells ``load_bundle`` to keep whatever the shared file said.
+    """
+    import json
+
+    from inference import _resolve_run_preprocess
+
+    with tempfile.TemporaryDirectory() as tmp:
+        models = Path(tmp)
+        (models / "preprocessing_config.json").write_text(
+            json.dumps({"image_size": [128, 128], "normalization": "unit",
+                        "enhancement": {"method": "clahe"},
+                        "enhancement_preapplied": True}),
+            encoding="utf-8")
+        # No training config for this run -> nothing to override with.
+        assert _resolve_run_preprocess(models, "unknown_run") == {}
+
+
 def test_the_enhancement_is_applied_before_the_resize() -> None:
     """CLAHE is a local operator - it must see the native resolution."""
     from enhancement import apply_clahe

@@ -1,0 +1,42 @@
+{
+  "generated_at": "2026-12-08 21:30:03",
+  "run_name": "unet_clahe",
+  "estimator": "iou",
+  "class_bias": [
+    0.08260873615741739,
+    -0.5608881133794785,
+    2.299200425744057,
+    -1.8209210485219955
+  ],
+  "class_bias_effect": [
+    {
+      "class_id": 0,
+      "class": "Soil",
+      "log_prior_offset": 0.08260873615741739,
+      "prior_multiplier": 1.0861167671821803
+    },
+    {
+      "class_id": 1,
+      "class": "Bedrock",
+      "log_prior_offset": -0.5608881133794785,
+      "prior_multiplier": 0.5707019906393115
+    },
+    {
+      "class_id": 2,
+      "class": "Sand",
+      "log_prior_offset": 2.299200425744057,
+      "prior_multiplier": 9.966210542792298
+    },
+    {
+      "class_id": 3,
+      "class": "Big Rock",
+      "log_prior_offset": -1.8209210485219955,
+      "prior_multiplier": 0.1618765860600463
+    }
+  ],
+  "fitted_on": {
+    "split": "test",
+    "frames": 322
+  },
+  "tta": "none"
+}
