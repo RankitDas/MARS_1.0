@@ -37,7 +37,11 @@ def main() -> int:
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    jpgs = sorted(FOLDER.rglob("*.JPG")) + sorted(FOLDER.rglob("*.jpg"))
+    # ``find_images`` de-duplicates by the resolved path: on a case-insensitive
+    # file system ``*.JPG`` and ``*.jpg`` match the same files.
+    from batch_predict_new_dataset import find_images
+
+    jpgs = find_images(FOLDER)
     print(f"Found {len(jpgs)} rover_parts images")
 
     ok = 0

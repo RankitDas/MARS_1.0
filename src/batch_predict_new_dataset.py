@@ -52,13 +52,35 @@ def load_manifest() -> Dict[str, List[dict]]:
     return by_cat
 
 
+def find_images(folder: Path) -> List[Path]:
+    """Every image in ``folder``, **without duplicates**.
+
+    The NASA archive mixes the ``.JPG`` and ``.jpg`` extensions.  On a
+    case-insensitive file system (Windows) ``rglob("*.JPG")`` and
+    ``rglob("*.jpg")`` return the *same* files, so naively concatenating the
+    two lists processes every image twice - which doubled the reported frame
+    count (13 474 instead of 6 737) and doubled the runtime.  The files are
+    therefore de-duplicated by their resolved path.
+    """
+    seen: set = set()
+    images: List[Path] = []
+    for pattern in ("*.JPG", "*.jpg", "*.jpeg", "*.JPEG", "*.png", "*.PNG"):
+        for path in sorted(folder.rglob(pattern)):
+            key = str(path.resolve()).lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            images.append(path)
+    return sorted(images, key=lambda p: str(p).lower())
+
+
 def predict_folder(
     bundle, folder: Path, category: str
 ) -> Tuple[List[dict], int, int]:
     """Predict all images in a folder. Returns (results, ok, fail)."""
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    jpgs = sorted(folder.rglob("*.JPG")) + sorted(folder.rglob("*.jpg"))
+    jpgs = find_images(folder)
     results: List[dict] = []
     ok = 0
     fail = 0

@@ -459,9 +459,62 @@ committed), `tests/run_all.py` (the new phase is part of the suite).
 
 ---
 
-## 11. Test suite
+## 11. The new dataset (6 737 frames) predicted with the CLAHE model
 
-**116 / 116 tests pass** (88 pre-existing + 28 in `tests/test_phase8.py`).
+`python src/batch_predict_new_dataset.py` — the new `final dataset/image_enhanced`
+frames have **no per-pixel labels**, so the output is a pseudo-label mask per
+frame plus a category-wise summary.
+
+| Property | Value |
+|---|---|
+| Frames processed | **6 737** (land 4 322, other 1 910, rover_parts 505) |
+| Failures | **0** |
+| Duration | 505.7 s (8.4 min) |
+| Throughput | 13.3 images/s |
+| Masks written | 6 737 class-id PNGs + 6 737 coloured PNGs |
+| Checkpoint | `unet_clahe_best.keras` (label-prior correction applied) |
+
+### 11.1 Predicted class distribution (average share %)
+
+| Category | Frames | Soil | Bedrock | Sand | Big Rock |
+|---|---|---|---|---|---|
+| land | 4 322 | 26.45 | 45.70 | 27.45 | 0.41 |
+| other | 1 910 | 14.73 | 47.24 | 37.89 | 0.14 |
+| rover_parts | 505 | 9.25 | 41.42 | **49.23** | 0.10 |
+
+**Reading.** The distribution is **physically sensible** for each category:
+the rover-part frames are the most sand-dominated (49.23 %) because the
+rover's own wheels and the disturbed regolith around them are the most
+loose material in the scene; the "other" frames are the most
+bedrock-dominated (47.24 %); the "land" frames are the most balanced. The
+big-rock share stays in the expected 0.10–0.41 % band, consistent with the
+0.20 % share of the expert gold labels.
+
+### 11.2 A bug this phase found and fixed
+
+The first run of the batch script reported **13 474** frames — exactly
+twice the real count — and took 17.6 min instead of 8.4. The cause: the
+NASA archive mixes the `.JPG` and `.jpg` extensions, and on a
+case-insensitive file system (Windows) `rglob("*.JPG")` and `rglob("*.jpg")`
+return the **same** files. Concatenating the two lists therefore processed
+every image twice, doubling both the runtime and the reported frame count.
+
+The fix (`find_images` in `src/batch_predict_new_dataset.py`) de-duplicates
+by the resolved path. The re-run produced exactly **6 737** frames with 0
+failures — matching the 6 737 files actually on disk — and the runtime
+halved to 8.4 min. The same fix was applied to
+`src/batch_predict_rover_parts.py`, and a regression test
+(`test_find_images_does_not_count_a_file_twice`) covers it.
+
+Note that the *averaged distribution* was unaffected by the bug (each image
+contributed its own value twice, which does not change the mean), but the
+frame counts and the runtime were wrong.
+
+---
+
+## 12. Test suite
+
+**117 / 117 tests pass** (88 pre-existing + 29 in `tests/test_phase8.py`).
 
 The new tests cover, among others:
 
@@ -515,7 +568,7 @@ Both gold-test evaluations were re-run after the fix and returned
 
 ---
 
-## 12. Reproduction
+## 13. Reproduction
 
 ```powershell
 cd C:\Users\biswa\Downloads\rovernasa

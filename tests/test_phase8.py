@@ -413,6 +413,29 @@ def test_safe_name_flattens_the_nasa_sample_id() -> None:
     assert safe_name("plain") == "plain"
 
 
+def test_find_images_does_not_count_a_file_twice() -> None:
+    """``.JPG`` and ``.jpg`` must not both match the same file.
+
+    On a case-insensitive file system (Windows) the two globs return the
+    same files, so concatenating them processes every image twice - which
+    doubled the reported frame count of the new-dataset batch run.
+    """
+    import cv2
+
+    from batch_predict_new_dataset import find_images
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        image = np.full((16, 16, 3), 100, dtype=np.uint8)
+        cv2.imwrite(str(folder / "frame_a.JPG"), image)
+        cv2.imwrite(str(folder / "frame_b.jpg"), image)
+        (folder / "notes.txt").write_text("not an image", encoding="utf-8")
+
+        found = find_images(folder)
+        assert len(found) == 2, [p.name for p in found]
+        assert len({str(p.resolve()).lower() for p in found}) == 2
+
+
 # ---------------------------------------------------------------------------
 # 4. The accuracy vector and the image curvature
 # ---------------------------------------------------------------------------

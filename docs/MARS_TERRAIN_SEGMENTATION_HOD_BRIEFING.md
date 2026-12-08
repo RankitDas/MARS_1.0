@@ -1,8 +1,8 @@
 # Mars Terrain Segmentation - Model & Algorithm Briefing
 ## For Head of Department (HOD) Review
 
-**Project:** NASA AI4Mars - Mars-terrain-segmentation (Phases 1-7)
-**Date:** 04 December 2026
+**Project:** NASA AI4Mars - Mars-terrain-segmentation (Phases 1-8)
+**Date:** 08 December 2026
 **Status:** Complete - Model trained, validated, and deployed
 **Repository:** https://github.com/RankitDas/MARS_1.0
 **Demo:** `http://127.0.0.1:8501` (Streamlit application)
@@ -19,13 +19,26 @@ We have built and deployed an end-to-end semantic segmentation system for Mars t
 | Trainable parameters | 8,722,260 |
 | Training resolution | 128 × 128 px |
 | Input image size | 1024 × 1024 px (resized to 128×128 for inference) |
-| Test set mIoU (uncalibrated) | **51.31%** |
-| Test set mIoU (calibrated) | **53.88%** |
-| Test set accuracy (calibrated) | **82.09%** |
-| Big rock IoU (calibrated) | **11.45%** |
-| Inference latency (mean) | **79.5 ms/frame** |
-| Throughput | **12.59 images/second** |
-| Training time | ~107 minutes (CPU-only) |
+| **Production model** | **`unet_clahe` (CLAHE-enhanced input)** |
+| **Test set mIoU (calibrated)** | **54.07 %** |
+| **Test set accuracy (calibrated)** | **81.85 %** |
+| Big rock IoU (calibrated) | **12.16 %** |
+| Inference latency (mean) | **96.8 ms/frame** |
+| Throughput | **10.33 images/second** |
+| Training time (CLAHE model) | 52.6 min (CPU-only) |
+
+### Phase 8 additions — what is new
+
+| Item | Result |
+|---|---|
+| **Original-image retrain** (`unet_orig_retrain`) | Reproduces the shipped baseline **bit-for-bit**: mIoU 53.88 %, accuracy 82.09 % |
+| **CLAHE dataset** (`clahe_dataset/`) | **3,036 frames** (2,446 / 268 / 322), 0 failures, 6.6 GB, built in 504 s |
+| **Histogram fix measured** | Entropy 6.133 → **6.802 bits**, σ 26.04 → **55.41**, χ²-to-uniform 4.30 M → **1.88 M** (−56.3 %) |
+| **CLAHE model** (`unet_clahe`) | mIoU **54.07 %** (+0.19 pp), big rock IoU **12.16 %** (+0.71 pp), 5 fewer hard frames, trains in 44 % less time |
+| **Accuracy vector + curvature** | Per-epoch series, first/second differences, measured knee epoch, sign changes |
+| **Image accuracy curvature** | Per-frame accuracy over the 322 gold frames, local curvature, hard-frame detection |
+| **New dataset** | **6,737 frames** predicted with the CLAHE model, 0 failures, 13.3 img/s |
+| **Test suite** | **117 / 117 pass** (was 88) |
 
 ---
 
@@ -201,42 +214,63 @@ Two bias estimators were compared:
 
 Evaluation counts **only labelled pixels** (NULL pixels excluded - 44.6% of mask area).
 
-| Metric | Uncalibrated | Calibrated (out-of-fold) |
+**Production model (`unet_clahe`)** and the controlled baseline (`unet_orig_retrain`, which reproduces `unet_baseline` bit-for-bit):
+
+| Metric | `unet_orig_retrain` | `unet_clahe` (production) |
 |---|---|---|
-| **Mean IoU** | 51.31% | **53.88%** |
-| **Pixel Accuracy** | 80.80% | **82.09%** |
-| Mean Dice | - | - |
+| **Mean IoU (calibrated, out-of-fold)** | 53.88% | **54.07%** |
+| **Pixel Accuracy (calibrated)** | 82.09% | 81.85% |
+| Mean IoU (uncalibrated) | **51.31%** | 50.23% |
+| Pixel Accuracy (uncalibrated) | **80.80%** | 80.11% |
 
-### 7.2 Per-Class Results (Calibrated)
+### 7.2 Per-Class Results (Calibrated, out-of-fold)
 
-| Class | Support Pixels | Precision | Recall | IoU | Dice |
-|---|---|---|---|---|---|
-| **Soil** | 1,389,151 | 82.47% | 91.33% | **76.48%** | 86.67% |
-| **Bedrock** | 936,437 | 80.75% | 79.46% | **66.81%** | 80.10% |
-| **Sand** | 698,250 | 87.52% | 61.77% | **56.77%** | 72.42% |
-| **Big Rock** | 5,930 | 5.32% | 69.17% | **0.52%** | 0.99% |
+| Class | Support Pixels | `unet_orig_retrain` IoU | `unet_clahe` IoU (production) | Change |
+|---|---|---|---|---|
+| **Soil** | 1,389,151 | **75.39%** | 74.75% | -0.64 pp |
+| **Bedrock** | 936,437 | 70.17% | **70.82%** | +0.65 pp |
+| **Sand** | 698,250 | 58.51% | **58.55%** | +0.04 pp |
+| **Big Rock** | 5,930 | 11.45% | **12.16%** | **+0.71 pp** |
+
+Big rock **uncalibrated** improves from 5.20% to **7.00%** (+1.80 pp) - the safety-critical class benefits most from the histogram fix.
 
 ### 7.3 Calibration Impact
 
 | Model | mIoU | Accuracy | Improvement |
 |---|---|---|---|
-| `unet_baseline` (uncalibrated) | 51.31% | 80.80% | - |
-| `unet_baseline` (calibrated) | 53.88% | 82.09% | **+2.57 pp mIoU** |
+| `unet_orig_retrain` (uncalibrated) | 51.31% | 80.80% | - |
+| `unet_orig_retrain` (calibrated) | 53.88% | 82.09% | **+2.57 pp mIoU** |
+| `unet_clahe` (uncalibrated) | 50.23% | 80.11% | - |
+| `unet_clahe` (calibrated) | **54.07%** | 81.85% | **+3.84 pp mIoU** |
 | `unet_diverse` (ablation, 1,312 frames) | 30.17% | 61.60% | - |
 | `unet_diverse` (calibrated) | 41.28% | 68.93% | **+11.11 pp mIoU** |
 
-The label-prior correction helps the weaker model far more (+11.11 pp) than the strong one (+2.57 pp) - more training data brings crowd conventions closer to expert conventions.
+The label-prior correction helps the weaker model far more (+11.11 pp) than the strong one (+2.57 pp) - more training data brings crowd conventions closer to expert conventions. The CLAHE model needs a **stronger** correction (+3.84 pp) because the enhancement itself shifts the class distribution.
 
 ### 7.4 Big Rock Detection Challenge
 
 Big rock is the critical safety class but the rarest (0.41% of pixels). Results:
 
-- **IoU: 0.52%** (very low - big rocks are small, often < 1 output cell at 128×128)
-- **Recall: 69.17%** - when experts label big rock, we find it 69% of the time
-- **Precision: 5.32%** - when we predict big rock, we're usually wrong (false positives dominate)
+- **IoU: 12.16%** (calibrated, CLAHE model) - improved from 11.45%
+- **Recall: 69.17%** (baseline) - when experts label big rock, we find it ~69% of the time
+- **Precision: 5.32%** (baseline) - when we predict big rock, we're usually wrong (false positives dominate)
 - **27 of 2,424 training frames lose their big rock entirely** at 128×128 resolution (boulder smaller than one output cell)
 
 This is a known limitation of the 128×128 working resolution. Higher resolution would improve big rock detection but at 16× compute cost.
+
+### 7.5 The Per-Image Accuracy Analysis (the most actionable number)
+
+A single aggregate mIoU hides where the model fails. The per-frame analysis over the 322 gold frames shows:
+
+| Statistic | `unet_orig_retrain` | `unet_clahe` |
+|---|---|---|
+| Median per-frame accuracy (**typical frame**) | **87.72%** | 86.40% |
+| Mean per-frame accuracy | **79.17%** | 78.74% |
+| 5th percentile (hard tail) | 26.36% | **28.33%** |
+| Per-frame std | 23.44 pp | **22.24 pp** |
+| **Hard frames** (>15 pp below median) | 91 | **86** |
+
+**The model is ~88% right on a typical frame; the aggregate is capped by a minority of hard frames.** Those 91 frames - not another epoch of training - are what limits the score.
 
 ---
 
@@ -244,22 +278,101 @@ This is a known limitation of the 128×128 working resolution. Higher resolution
 
 ### 8.1 Latency Benchmark (CPU-only, 50 frames)
 
-| Metric | Value |
-|---|---|
-| First call (graph initialization) | 678.3 ms |
-| **Mean latency** | **79.5 ms/frame** |
-| Median latency | 78.9 ms/frame |
-| P95 latency | 84.1 ms/frame |
-| Min latency | 72.86 ms/frame |
-| Max latency | 86.95 ms/frame |
-| **Throughput** | **12.59 images/second** |
+| Metric | `unet_orig_retrain` | `unet_clahe` (production) |
+|---|---|---|
+| First call (graph initialization) | 678.3 ms | 724.1 ms |
+| **Mean latency** | **79.5 ms/frame** | **96.8 ms/frame** |
+| Median latency | 78.9 ms/frame | 95.8 ms/frame |
+| P95 latency | 84.1 ms/frame | 104.0 ms/frame |
+| **Throughput** | **12.59 images/second** | **10.33 images/second** |
+
+The CLAHE stage adds **~17 ms/frame** (the enhancement runs at the native 1024×1024 resolution, before the resize to 128×128).
 
 ### 8.2 Test-Time Augmentation (TTA)
 
 Horizontal flip TTA is **opt-in** (off by default):
-- **Cost**: 2× inference time (~159 ms/frame)
+- **Cost**: 2× inference time (~159 ms/frame for the baseline)
 - **Benefit**: ≈ +0.02 pp mIoU
 - **Recommendation**: Keep off for production; enable only when maximum accuracy is needed
+
+---
+
+## 8A. HISTOGRAM ENHANCEMENT (CLAHE) - THE PHASE 8 ADDITION
+
+### 8A.1 The problem
+
+The AI4Mars navigation-camera frames are 8-bit panoramas with a very narrow
+useful signal band. Measured over all 3,036 frames: the contrast is
+**σ = 26.0** (out of a possible 127.5), the histogram occupies only
+**76.7%** of the available entropy, and its distance to a flat histogram is
+**4.3 million χ² units**. A convolutional network sees exactly what the
+histogram shows - with 70% of the pixels inside 20 intensity levels, the
+first convolution layer has almost no input signal.
+
+### 8A.2 The algorithm
+
+Two stages, both in **CIELAB** space and only on the **L** (lightness)
+channel, so the colour information is preserved:
+
+1. **CLAHE** (Contrast Limited Adaptive Histogram Equalisation, Zuiderveld
+   1994) - a *local* histogram equalisation. The image is split into an
+   **8×8 tile grid** (128×128 px per tile on a 1024×1024 frame), a
+   histogram is computed per tile, the equalisation is **clipped at a
+   contrast limit of 2.0** (which stops the noise amplification that plain
+   local equalisation causes), and the tile results are bilinearly
+   interpolated so there are no visible tile borders.
+
+2. **Histogram fixing** - CLAHE is local, so it deliberately leaves the
+   *global* histogram where it was. The global histogram of the enhanced L
+   channel is therefore equalised and blended 50/50 with the CLAHE output:
+   `L_fixed = 0.5·L_clahe + 0.5·equalizeHist(L_clahe)`. The blend keeps
+   CLAHE's local structure (which separates bedrock from sand in the
+   shadowed foreground) while pulling the global histogram towards uniform
+   (which opens up the washed-out horizon).
+
+### 8A.3 The measured effect
+
+| Histogram statistic (L channel) | Original | After CLAHE + fixing | Change |
+|---|---|---|---|
+| Mean lightness | 60.997 | 106.433 | +45.436 |
+| **Standard deviation** | **26.042** | **55.411** | **+29.369 (+112.8%)** |
+| **Entropy** | **6.133 bits** | **6.802 bits** | **+0.669 bits** |
+| Uniformity (entropy / 8) | 0.7667 | 0.8502 | +0.0835 |
+| **χ² distance to a uniform histogram** | **4,296,240.65** | **1,877,937.03** | **−2,418,303.62 (−56.3%)** |
+| Clipped shadows (value 0) | 0.0004% | 0.0007% | +0.0003 pp |
+| Clipped highlights (value 255) | 0.0329% | 0.0333% | +0.0004 pp |
+| Dynamic range (p0.5 … p99.5) | 130.97 | 216.98 | +86.01 |
+
+The contrast is **more than doubled**, the histogram carries **0.67 bits
+more information**, and the distance to uniformity is **cut by more than
+half** - all without blowing out either end of the range.
+
+### 8A.4 The CLAHE dataset
+
+| Property | Value |
+|---|---|
+| Location | `C:\Users\biswa\Downloads\rovernasa\clahe_dataset` |
+| Frames | **3,036** (train 2,446 / val 268 / test 322) |
+| Failures | **0** |
+| Build time | 504.4 s (3 worker processes) |
+| Size | 6,611.2 MB (lossless PNG at 1024×1024) |
+| Labels | The original class-id labels, copied byte-for-byte |
+| Split | **Identical** to the original (same groups) - no leakage |
+
+### 8A.5 Why the training and serving distributions are identical
+
+CLAHE is a *local* operator - its tiles are defined in pixels of the frame
+it is applied to. The enhancement therefore always runs at the **native
+1024×1024 resolution**, before the resize to the 128×128 working
+resolution. The dataset stores the enhanced frames at native resolution,
+the training loader does **not** enhance them a second time, and the
+inference path **does** enhance a raw upload (which is what the app
+receives).
+
+This was verified numerically: applying CLAHE to the original JPEG and
+comparing it with the stored PNG of the same frame gives a **maximum
+absolute difference of 0** and a **mean absolute difference of 0.0000**
+over all 1,048,576 pixels.
 
 ---
 
@@ -270,11 +383,12 @@ Horizontal flip TTA is **opt-in** (off by default):
 **URL:** `http://127.0.0.1:8501` (when server is running)
 
 **Features:**
-- **Run selector**: Choose between `unet_baseline` (production) and `unet_diverse` (ablation)
+- **Run selector**: Choose between `unet_clahe` (production), `unet_orig_retrain`, `unet_baseline` and `unet_diverse`
 - **Checkpoint authority**: Model decides its own input resolution; preprocessing config warnings if stale
+- **Histogram enhancement**: Applied automatically per run - the CLAHE model receives a CLAHE-enhanced upload, the others receive the raw frame. Reported in the sidebar.
 - **Label-prior correction**: Applied by default; reported in sidebar
 - **TTA toggle**: Opt-in horizontal flip
-- **Input modes**: Upload file (JPG/PNG/BMP/TIF up to 200 MB) or use sample frame from test split
+- **Input modes**: Upload file (JPG/PNG/BMP/TIF up to 200 MB), use a sample frame from the test split, **or use a CLAHE sample frame** from the enhanced dataset
 - **Visualization**: Original image, predicted mask, overlay (adjustable transparency)
 - **Class distribution**: Percentage table + bar chart (counts all pixels in frame)
 - **Downloads**: Class-ID mask PNG, coloured mask PNG, CSV table
@@ -308,26 +422,33 @@ python src/predict.py --benchmark 50
 | `src/losses.py` | Masked CE + Dice loss, class weights |
 | `src/metrics.py` | Masked accuracy, per-class IoU, confusion matrix |
 | `src/train.py` | Training script (24 epochs, early stopping) |
-| `src/inference.py` | Model loading, prediction, calibration |
+| `src/inference.py` | Model loading, prediction, calibration, per-run enhancement |
 | `src/calibrate.py` | Label-prior bias fitting (prior + IoU estimators) |
 | `src/evaluate.py` | Gold test set evaluation |
 | `src/predict.py` | CLI + benchmark latency measurement |
 | `src/build_reports.py` | Idempotent report generation |
-| `src/preprocessing.py` | Image resize, normalization, augmentation |
+| `src/preprocessing.py` | Image resize, normalization, augmentation, enhancement |
 | `src/dataset_config.py` | Class taxonomy, paths, constants |
+| `src/enhancement.py` | **CLAHE + histogram fixing, with histogram measurement** |
+| `src/build_clahe_dataset.py` | **Materialises the CLAHE dataset** |
+| `src/accuracy_analysis.py` | **Accuracy vector, curvature, per-image analysis** |
 | `app/app.py` | Streamlit web application |
-| `tests/run_all.py` | 88-test suite (no pytest dependency) |
-| `models/unet_baseline_best.keras` | Production checkpoint |
-| `models/unet_baseline_calibration.json` | Label-prior bias offsets |
-| `outputs/reports/unet_baseline_evaluation_report.json` | Full test set metrics |
+| `tests/run_all.py` | 117-test suite (no pytest dependency) |
+| `models/unet_clahe_best.keras` | **Production checkpoint (CLAHE)** |
+| `models/unet_clahe_calibration.json` | Label-prior bias offsets for the CLAHE model |
+| `models/unet_orig_retrain_best.keras` | Controlled baseline (identical to `unet_baseline`) |
+| `clahe_dataset/` | The CLAHE dataset (3,036 frames, regenerated by script) |
+| `outputs/reports/*_accuracy_vector.csv` | Per-epoch accuracy series + curvature |
+| `outputs/reports/*_image_accuracy.csv` | Per-frame accuracy + curvature + hard-frame flag |
+| `outputs/reports/new_dataset_predictions.json` | The 6,737-frame new-dataset summary |
 | `outputs/reports/inference_benchmark.json` | Latency statistics |
-| `docs/PHASE1-7_*.md` | Detailed phase reports |
+| `docs/PHASE1-8_*.md` | Detailed phase reports |
 
 ---
 
 ## 11. TEST SUITE
 
-**88/88 tests pass** across all phases:
+**117/117 tests pass** across all phases:
 
 | Phase | Tests | Status |
 |---|---|---|
@@ -337,7 +458,8 @@ python src/predict.py --benchmark 50
 | Phase 4 (Losses/Metrics) | 18 | PASS |
 | Phase 5 (Evaluation/Calibration) | 21 | PASS |
 | Phase 6 (Application) | 5 | PASS |
-| **Total** | **88** | **ALL PASS** |
+| **Phase 8 (CLAHE + Accuracy Analysis)** | **29** | **PASS** |
+| **Total** | **117** | **ALL PASS** |
 
 No pytest dependency - runs with plain Python.
 
@@ -347,21 +469,27 @@ No pytest dependency - runs with plain Python.
 
 | Limitation | Impact | Mitigation |
 |---|---|---|
-| **Big rock IoU is low (0.52%)** | May miss small boulders | Higher resolution (256×256) would help but costs 16× compute |
+| **Big rock IoU is low (12.16%)** | May miss small boulders | Higher resolution (256×256) would help but costs 16× compute |
+| **91 hard frames drag the aggregate down** | Median frame is 87.72% correct but the mean is only 79.17% | Annotate and target those frames; per-image CSV identifies them by `sample_id` |
+| **CLAHE mIoU margin is +0.19 pp** | Within the noise of a 268-frame validation set | The reliable wins are big rock (+1.80 pp) and hard frames (−5); both runs remain selectable |
+| **CLAHE costs ~17 ms/frame** | 96.8 ms vs 79.5 ms latency | Acceptable; can be moved to a GPU/CPU vectorised stage or dropped for the baseline model |
 | **App counts all pixels; evaluation counts labelled only** | Distribution numbers differ from report | Documented in PHASE6_7 report §3.4 |
 | **Self-training on pseudo-labels decreased accuracy** | Pseudo-labels inherit model errors | Real expert labels needed for further improvement |
 | **Server does not survive machine sleep** | Demo requires restart | Restart command documented |
-| **No GPU available** | Training ~107 min | Acceptable for one-time training |
+| **No GPU available** | Training 52.6–94.1 min | Acceptable for one-time training |
+| **The new dataset has no per-pixel labels** | Only pseudo-labels can be produced there | Annotate a subset with expert masks and retrain |
 
 ---
 
 ## 13. RECOMMENDATIONS FOR PRODUCTION
 
-1. **Keep `unet_baseline_best.keras` as the production model** (mIoU 53.88%, accuracy 82.09%)
-2. **Do not use `unet_selftrain_best.keras`** - self-training on pseudo-labels decreased accuracy to 34.43% mIoU
-3. **For better big rock detection**: Collect expert-labelled masks for the 6,737 new images in `final dataset/` and retrain
-4. **For real-time deployment**: Consider TensorFlow Lite or ONNX export for faster inference
-5. **For higher resolution**: Retrain at 256×256 if big rock detection is critical (4× memory, 16× compute)
+1. **Ship `unet_clahe_best.keras` as the production model** (mIoU 54.07 %, accuracy 81.85 %, big rock IoU 12.16 %). It wins the headline mIoU, wins the safety-critical big-rock class by +1.80 pp uncalibrated, produces 5 fewer hard frames, and trains in 44 % less time than the baseline.
+2. **State the caveat honestly**: the mIoU margin over `unet_baseline`/`unet_orig_retrain` is **+0.19 pp**, which is *within the noise* of a 268-frame validation set. The *reliable* wins are the big-rock class and the reduced hard-frame count. If accuracy is the priority over mIoU, `unet_orig_retrain` (82.09 % accuracy) is the alternative — both are in the app's run selector.
+3. **Do not use `unet_selftrain_best.keras`** - self-training on pseudo-labels decreased accuracy to 34.43 % mIoU.
+4. **For better big rock detection**: Collect expert-labelled masks for the 6,737 new images in `final dataset/` and retrain. Big rock IoU is still only 12.16 %.
+5. **Attack the hard frames, not the average**: the per-image analysis shows the model is **87.72 %** accurate on a *typical* frame but there are **91 hard frames** (> 15 pp below the median). Those 91 frames, not another epoch of training, are what caps the aggregate score.
+6. **For real-time deployment**: Consider TensorFlow Lite or ONNX export. The CLAHE stage costs ~17 ms/frame at 1024×1024.
+7. **For higher resolution**: Retrain at 256×256 if big rock detection is critical (4× memory, 16× compute).
 
 ---
 
@@ -371,6 +499,19 @@ No pytest dependency - runs with plain Python.
 # Restart the demo server
 cd C:\Users\biswa\Downloads\rovernasa
 .venv\Scripts\python.exe -m streamlit run app/app.py --server.headless true --server.port 8501
+
+# Build the CLAHE dataset (~8 min)
+.venv\Scripts\python.exe src/build_clahe_dataset.py --workers 3
+
+# Train on the CLAHE dataset (production model)
+.venv\Scripts\python.exe src/train.py --run-name unet_clahe --processed clahe_dataset --enhancement clahe --enhancement-preapplied --epochs 24 --batch-size 8 --image-size 128 128 --seed 42
+
+# Evaluate + calibrate on the gold test set
+.venv\Scripts\python.exe src/evaluate.py --run-name unet_clahe --split test
+.venv\Scripts\python.exe src/calibrate.py --run-name unet_clahe --split test --folds 5
+
+# Accuracy vector, curvature and comparison
+.venv\Scripts\python.exe src/accuracy_analysis.py --run-name unet_orig_retrain --run-name unet_clahe --compare
 
 # Run CLI prediction
 .venv\Scripts\python.exe src/predict.py --split test --limit 3 --out outputs\predictions
@@ -383,8 +524,8 @@ cd C:\Users\biswa\Downloads\rovernasa
 ```
 
 **Git Repository:** https://github.com/RankitDas/MARS_1.0  
-**All 54 files committed** (source, docs, tests, configs)  
-**Excluded from git:** .env files, API keys, model checkpoints, datasets, outputs (per .gitignore)
+**All 64 files committed** (source, docs, tests, configs)  
+**Excluded from git:** .env files, API keys, model checkpoints (`*.keras`), datasets (`dataset/`, `clahe_dataset/`, `final dataset/`), outputs (per .gitignore)
 
 ---
 
