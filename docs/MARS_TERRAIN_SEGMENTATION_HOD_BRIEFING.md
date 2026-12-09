@@ -389,7 +389,10 @@ over all 1,048,576 pixels.
 - **Label-prior correction**: Applied by default; reported in sidebar
 - **TTA toggle**: Opt-in horizontal flip
 - **Input modes**: Upload file (JPG/PNG/BMP/TIF up to 200 MB), use a sample frame from the test split, **or use a CLAHE sample frame** from the enhanced dataset
-- **Visualization**: Original image, predicted mask, overlay (adjustable transparency)
+- **Classifier made explicit**: The sidebar names the run, the estimator, the split and the number of frames the label-prior correction was fitted on, and lists the **per-class log-prior offsets** in a table
+- **CLAHE made explicit**: The sidebar names the enhancement and its parameters (clip limit, tile grid, histogram equalisation, blend)
+- **The enhancement happens exactly once**: The app always hands the network a **raw** frame and lets the inference path apply the enhancement of the selected run. A CLAHE sample is paired with its raw original through the manifest, and the app verifies at runtime that the network input is **bit-identical** to the stored enhanced frame (max abs difference 0)
+- **Visualization**: Raw frame, network input (CLAHE-enhanced), predicted mask, overlay (adjustable transparency)
 - **Class distribution**: Percentage table + bar chart (counts all pixels in frame)
 - **Downloads**: Class-ID mask PNG, coloured mask PNG, CSV table
 - **Legend**: Fixed palette with physical descriptions of each terrain class
@@ -433,7 +436,7 @@ python src/predict.py --benchmark 50
 | `src/build_clahe_dataset.py` | **Materialises the CLAHE dataset** |
 | `src/accuracy_analysis.py` | **Accuracy vector, curvature, per-image analysis** |
 | `app/app.py` | Streamlit web application |
-| `tests/run_all.py` | 117-test suite (no pytest dependency) |
+| `tests/run_all.py` | 124-test suite (no pytest dependency) |
 | `models/unet_clahe_best.keras` | **Production checkpoint (CLAHE)** |
 | `models/unet_clahe_calibration.json` | Label-prior bias offsets for the CLAHE model |
 | `models/unet_orig_retrain_best.keras` | Controlled baseline (identical to `unet_baseline`) |
@@ -457,11 +460,33 @@ python src/predict.py --benchmark 50
 | Phase 3 (Model) | 11 | PASS |
 | Phase 4 (Losses/Metrics) | 18 | PASS |
 | Phase 5 (Evaluation/Calibration) | 21 | PASS |
-| Phase 6 (Application) | 5 | PASS |
-| **Phase 8 (CLAHE + Accuracy Analysis)** | **29** | **PASS** |
-| **Total** | **117** | **ALL PASS** |
+| Phase 6 (Application) | 7 | PASS |
+| **Phase 8 (CLAHE + Accuracy Analysis)** | **34** | **PASS** |
+| **Total** | **124** | **ALL PASS** |
 
 No pytest dependency - runs with plain Python.
+
+---
+
+## 11A. THE BUGS THE PHASES FOUND AND FIXED
+
+Three real defects were found by testing the system rather than by reading
+the code. Each one is now covered by a regression test.
+
+| # | Bug | Impact | Fix |
+|---|---|---|---|
+| 1 | `models/preprocessing_config.json` is a **single shared file** that every training run overwrites, so older runs inherited the CLAHE setting | The app would have fed enhanced frames to models trained on raw frames - every prediction of the older runs silently degraded | The run's **own** training config is authoritative (`inference._resolve_run_preprocess`); a config without an `enhancement` key means "trained on raw frames" |
+| 2 | The NASA archive mixes `.JPG` and `.jpg`; on a case-insensitive file system the two globs return the **same** files | The batch run reported 13 474 frames for a 6 737-image dataset and took 17.6 min instead of 8.4 | `find_images()` de-duplicates by the resolved path |
+| 3 | The app loaded a **stored CLAHE frame** and handed it to the inference path, which enhanced it **again** | Enhancing an enhanced frame changed the pixels by up to **62 levels** and corrupted **25.21 %** of the predicted mask of every CLAHE sample shown | The app always hands the network a **raw** frame; `predict_array` gained an `already_enhanced` flag so the mistake is impossible to make |
+
+The third one is the most instructive: the samples that were meant to
+*demonstrate* the enhancement were the ones the enhancement damaged the
+most. The measured comparison:
+
+| Path | Max abs difference vs the stored frame | Mask agreement with the raw-upload path |
+|---|---|---|
+| Raw -> CLAHE once (**correct**) | **0** | **100.00 %** |
+| Stored CLAHE -> CLAHE twice (**the bug**) | **62** | **74.79 %** |
 
 ---
 

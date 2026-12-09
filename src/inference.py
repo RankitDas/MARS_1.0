@@ -327,8 +327,40 @@ def _load_calibration(models_dir: Path, run_name: str) -> Tuple[Optional[np.ndar
 # ---------------------------------------------------------------------------
 # Prediction
 # ---------------------------------------------------------------------------
+def enhanced_input(image: np.ndarray,
+                   config: PreprocessConfig,
+                   already_enhanced: bool = False) -> np.ndarray:
+    """The image the network actually sees, at the native resolution.
+
+    This is the **enhancement stage only**: the raw frame is turned into the
+    histogram-enhanced frame that the checkpoint was trained on, and nothing
+    else.  The resize and the normalisation happen afterwards in
+    :func:`preprocess_image_array`.
+
+    ``already_enhanced``
+        Set it when the frame in hand is already the enhanced one - for
+        example a PNG read from ``clahe_dataset/``.  Enhancing such a frame a
+        second time would change it again (the histogram would be stretched
+        twice) and the prediction would no longer match the training
+        distribution.  The flag makes that mistake impossible to make by
+        accident.
+    """
+    image = np.asarray(image)
+    if image.ndim == 2:
+        image = np.stack([image] * 3, axis=-1)
+    if image.shape[2] > 3:
+        image = image[..., :3]
+    if image.dtype != np.uint8:
+        image = np.clip(image, 0, 255).astype(np.uint8)
+
+    if already_enhanced:
+        return image
+    return apply_enhancement(image, config)
+
+
 def preprocess_image_array(image: np.ndarray,
-                           config: PreprocessConfig) -> np.ndarray:
+                           config: PreprocessConfig,
+                           already_enhanced: bool = False) -> np.ndarray:
     """Resize + normalise a single RGB image into a model input tensor.
 
     No augmentation is applied - at inference time the image must be treated
@@ -339,16 +371,10 @@ def preprocess_image_array(image: np.ndarray,
     the frame they are applied to).  A model trained on the CLAHE dataset
     therefore receives exactly the same kind of image it was trained on,
     even though the user uploaded a raw frame.
-    """
-    image = np.asarray(image)
-    if image.ndim == 2:
-        image = np.stack([image] * 3, axis=-1)
-    if image.shape[2] > 3:
-        image = image[..., :3]
-    if image.dtype != np.uint8:
-        image = np.clip(image, 0, 255).astype(np.uint8)
 
-    image = apply_enhancement(image, config)
+    ``already_enhanced`` skips that first stage - see :func:`enhanced_input`.
+    """
+    image = enhanced_input(image, config, already_enhanced=already_enhanced)
     resized = resize_image(image, config.image_size)
     return normalize_image(resized, config).astype(np.float32)
 
@@ -393,14 +419,21 @@ def masks_from_probabilities(probabilities: np.ndarray,
     return np.argmax(scores, axis=-1).astype(np.uint8)
 
 
-def predict_array(bundle: ModelBundle, image: np.ndarray) -> np.ndarray:
+def predict_array(bundle: ModelBundle, image: np.ndarray,
+                  already_enhanced: bool = False) -> np.ndarray:
     """Predict a terrain mask for one image.
 
     Returns a ``uint8`` mask with the original image resolution, containing
     the class ids ``0..3``.
+
+    ``already_enhanced``
+        ``False`` (the default) means *raw frame*: the enhancement that the
+        selected run was trained with is applied here.  ``True`` means the
+        frame is already enhanced and must not be enhanced again.
     """
     original_h, original_w = np.asarray(image).shape[:2]
-    tensor = preprocess_image_array(image, bundle.preprocess_config)
+    tensor = preprocess_image_array(image, bundle.preprocess_config,
+                                    already_enhanced=already_enhanced)
     batch = np.expand_dims(tensor, axis=0)
     probabilities = model_probabilities(bundle, batch)
     mask = masks_from_probabilities(probabilities, bundle.class_bias)[0]
@@ -410,11 +443,13 @@ def predict_array(bundle: ModelBundle, image: np.ndarray) -> np.ndarray:
 
 
 def predict_batch(bundle: ModelBundle, images: Sequence[np.ndarray],
-                  batch_size: int = 8) -> List[np.ndarray]:
+                  batch_size: int = 8,
+                  already_enhanced: bool = False) -> List[np.ndarray]:
     """Predict several images at once (same preprocessing as ``predict_array``)."""
     if not images:
         return []
-    tensors = np.stack([preprocess_image_array(img, bundle.preprocess_config)
+    tensors = np.stack([preprocess_image_array(img, bundle.preprocess_config,
+                                               already_enhanced=already_enhanced)
                         for img in images]).astype(np.float32)
     probabilities = model_probabilities(bundle, tensors, batch_size=batch_size)
     masks = masks_from_probabilities(probabilities, bundle.class_bias)

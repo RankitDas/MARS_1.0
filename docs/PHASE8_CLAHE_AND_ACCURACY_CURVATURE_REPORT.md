@@ -98,6 +98,14 @@ The setting travels with the checkpoint in
 `models/<run>_training_config.json`, so the app can never apply the wrong
 transform to a run.
 
+**The app therefore always hands the network a raw frame** and lets the
+inference path apply the enhancement of the selected run itself, exactly
+once. The stored CLAHE frames of `clahe_dataset/` are never fed to the
+network directly - doing so would enhance them a second time (see
+§12.3). The app pairs every stored CLAHE frame with its raw original
+through `clahe_dataset/split_manifest.csv` (all 322 test frames resolve,
+0 missing) and computes the network input from the raw frame.
+
 ---
 
 ## 4. The CLAHE dataset
@@ -514,7 +522,8 @@ frame counts and the runtime were wrong.
 
 ## 12. Test suite
 
-**117 / 117 tests pass** (88 pre-existing + 29 in `tests/test_phase8.py`).
+**124 / 124 tests pass** (88 pre-existing + 36 in `tests/test_phase8.py`
+and `tests/test_phase6.py`).
 
 The new tests cover, among others:
 
@@ -530,9 +539,16 @@ The new tests cover, among others:
 * the first/second differences and the knee detection;
 * **each run keeps its own enhancement** — the shared
   `models/preprocessing_config.json` must not leak into a run that was
-  trained on the raw frames (see §11.1).
+  trained on the raw frames (see §12.1);
+* the `already_enhanced` flag skips the enhancement, so a stored CLAHE frame
+  can never be enhanced twice;
+* the app pairs every CLAHE sample with its raw original, and the raw
+  original enhanced once reproduces the stored frame **bit-for-bit**;
+* the app sidebar names the classifier and lists its per-class offsets;
+* the end-to-end app test segments a CLAHE sample and asserts that the
+  network input is bit-identical to the stored enhanced frame.
 
-### 11.1 A bug this phase found and fixed
+### 12.1 A bug this phase found and fixed — the shared preprocessing config
 
 `models/preprocessing_config.json` is a **single shared file** that every
 training run overwrites. When the CLAHE training finished, it replaced that
@@ -565,6 +581,64 @@ Verified after the fix:
 Both gold-test evaluations were re-run after the fix and returned
 **identical** numbers to the ones measured before it (mIoU 51.31 % and
 50.23 %), which confirms that neither model's score was affected.
+
+### 12.2 A bug this phase found and fixed — the classifier in the sidebar
+
+The sidebar reported *that* a label-prior correction was applied but never
+*which* correction. With five checkpoints in the models folder - four of
+them calibrated with different offsets - the user could not tell what the
+running model actually did to the class probabilities.
+
+The sidebar now names the run, the estimator, the split and the number of
+frames the correction was fitted on, and lists the per-class offsets in a
+table:
+
+| Class | Log-prior offset | Prior multiplier |
+|---|---|---|
+| Soil | +0.0826 | 1.0861 |
+| Bedrock | −0.5609 | 0.5707 |
+| Sand | +2.2992 | 9.9662 |
+| Big Rock | −1.8209 | 0.1619 |
+
+(`unet_clahe`; the other runs carry their own offsets.)
+
+### 12.3 A bug this phase found and fixed — the double enhancement
+
+The app offered a second sample set, "CLAHE frames (histogram-fixed)",
+which are the **stored, already enhanced** PNGs of the CLAHE dataset. The
+app loaded one of those PNGs and handed it to the inference path — which
+enhanced it **again**, because the inference path enhances every frame it
+is given (a raw upload has to be enhanced).
+
+Enhancing an enhanced frame is not idempotent: CLAHE is a *local* operator
+with a contrast clip, so the second pass lifts the contrast further and
+pushes more pixels into the clipping range. The effect was measured on the
+first test frame:
+
+| Path | Max abs difference vs the stored frame | Mask agreement with the raw-upload path |
+|---|---|---|
+| Raw → CLAHE once (**correct**) | **0** | **100.00 %** |
+| Stored CLAHE → CLAHE twice (**the bug**) | **62** | **74.79 %** |
+
+So the bug corrupted roughly a quarter of the predicted mask of every CLAHE
+sample shown in the app — the samples that were supposed to demonstrate
+the enhancement were the ones the enhancement damaged the most.
+
+The fix has two parts:
+
+* **The app always hands the network a raw frame.** A CLAHE sample is
+  paired with its raw original through `clahe_dataset/split_manifest.csv`
+  (322 / 322 test frames resolve, 0 missing), and the inference path
+  enhances that raw frame exactly once. The result is then **bit-identical**
+  to the stored enhanced frame (max abs difference 0), which the app
+  verifies at runtime and reports.
+* **`inference.preprocess_image_array` and `inference.predict_array` gained
+  an `already_enhanced` flag.** It makes the mistake impossible to make by
+  accident: a frame that is already enhanced is never enhanced again.
+
+This also fixes the mirror-image problem: a stored CLAHE frame used to be
+offered to the *original* models as well, which were trained on raw frames
+and would have received an out-of-distribution input.
 
 ---
 

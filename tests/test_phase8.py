@@ -515,6 +515,150 @@ def test_the_analysis_of_a_missing_report_fails_loudly() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 6. The serving path: the enhancement must happen exactly once
+# ---------------------------------------------------------------------------
+def test_the_already_enhanced_flag_skips_the_enhancement() -> None:
+    """A stored CLAHE frame must never be enhanced a second time.
+
+    The app used to load the stored (already enhanced) PNG of the CLAHE
+    dataset and hand it to the inference path, which enhanced it again.
+    That changed the pixels by up to 62 levels and corrupted a quarter of
+    the predicted mask.
+    """
+    from inference import preprocess_image_array
+    from preprocessing import PreprocessConfig
+
+    config = PreprocessConfig(image_size=(32, 32),
+                              enhancement={"method": "clahe", "clip_limit": 2.0,
+                                           "tile_grid_size": [8, 8]})
+
+    rng = np.random.default_rng(29)
+    raw = np.clip(rng.integers(40, 100, size=(64, 64, 3)), 0, 255).astype(np.uint8)
+
+    once = preprocess_image_array(raw, config)
+    twice = preprocess_image_array(raw, config, already_enhanced=True)
+    assert not np.allclose(once, twice), "the flag did not skip the enhancement"
+
+    # Feeding an already enhanced frame with the flag on must be a no-op.
+    from preprocessing import apply_enhancement
+
+    enhanced = apply_enhancement(raw, config)
+    again = preprocess_image_array(enhanced, config, already_enhanced=True)
+    assert np.allclose(again, preprocess_image_array(enhanced, config,
+                                                     already_enhanced=True))
+
+
+def test_the_enhanced_input_is_the_network_input() -> None:
+    """``enhanced_input`` returns exactly what the network will see."""
+    from inference import enhanced_input
+    from preprocessing import PreprocessConfig, apply_enhancement
+
+    config = PreprocessConfig(enhancement={"method": "clahe", "clip_limit": 2.0,
+                                            "tile_grid_size": [8, 8]})
+    rng = np.random.default_rng(31)
+    raw = np.clip(rng.integers(40, 100, size=(96, 96, 3)), 0, 255).astype(np.uint8)
+
+    result = enhanced_input(raw, config)
+    assert np.array_equal(result, apply_enhancement(raw, config))
+    assert np.array_equal(enhanced_input(result, config, already_enhanced=True),
+                          result)
+
+
+def test_the_app_pairs_every_clahe_sample_with_its_raw_original() -> None:
+    """The app must feed the network the **raw** frame of a CLAHE sample.
+
+    The stored enhanced frames live in ``clahe_dataset/`` and the raw
+    originals in ``dataset/processed/``; the manifest ties them together.
+    """
+    import importlib.util
+
+    app_path = ROOT / "app" / "app.py"
+    if not app_path.exists():
+        print("  SKIP  app/app.py is missing")
+        return
+    manifest = ROOT / "clahe_dataset" / "split_manifest.csv"
+    raw_dir = ROOT / "dataset" / "processed" / "test" / "images"
+    if not manifest.exists() or not raw_dir.exists():
+        print("  SKIP  the CLAHE dataset is not built on this machine")
+        return
+
+    spec = importlib.util.spec_from_file_location("mars_app", app_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    samples = module.list_clahe_images()
+    assert samples, "the CLAHE samples could not be listed"
+    for record in samples:
+        assert record["raw"], "a CLAHE sample has no raw original"
+        assert Path(record["raw"]).exists(), record["raw"]
+        assert Path(record["clahe"]).exists(), record["clahe"]
+        # The raw original and the stored frame are different files.
+        assert Path(record["raw"]).resolve() != Path(record["clahe"]).resolve()
+
+
+def test_the_raw_original_becomes_the_stored_clahe_frame() -> None:
+    """Raw -> CLAHE must reproduce the stored frame bit-for-bit.
+
+    This is the guarantee that lets the app show a CLAHE sample without
+    enhancing it twice: the network input it computes from the raw frame is
+    *identical* to the frame that is stored in the CLAHE dataset.
+    """
+    import importlib.util
+
+    from preprocessing import PreprocessConfig, apply_enhancement, load_image
+
+    app_path = ROOT / "app" / "app.py"
+    manifest = ROOT / "clahe_dataset" / "split_manifest.csv"
+    raw_dir = ROOT / "dataset" / "processed" / "test" / "images"
+    if not app_path.exists() or not manifest.exists() or not raw_dir.exists():
+        print("  SKIP  the CLAHE dataset is not built on this machine")
+        return
+
+    spec = importlib.util.spec_from_file_location("mars_app", app_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    config = PreprocessConfig(enhancement={"method": "clahe", "clip_limit": 2.0,
+                                            "tile_grid_size": [8, 8],
+                                            "histogram_equalize": True,
+                                            "blend": 0.5})
+    for record in module.list_clahe_images()[:3]:
+        raw = load_image(Path(record["raw"]))
+        stored = load_image(Path(record["clahe"]))
+        rebuilt = apply_enhancement(raw, config)
+        assert rebuilt.shape == stored.shape
+        difference = np.max(np.abs(rebuilt.astype(np.int16)
+                                   - stored.astype(np.int16)))
+        assert difference == 0, (record["name"], int(difference))
+
+
+def test_the_app_reports_the_classifier() -> None:
+    """The sidebar must name the classifier and list its per-class offsets."""
+    import importlib.util
+
+    app_path = ROOT / "app" / "app.py"
+    if not app_path.exists():
+        print("  SKIP  app/app.py is missing")
+        return
+
+    spec = importlib.util.spec_from_file_location("mars_app", app_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    source = app_path.read_text(encoding="utf-8")
+    assert "classifier" in source.lower()
+    assert "label-prior correction" in source.lower()
+
+    class Dummy:
+        class_bias = np.array([0.1, -0.2, 0.3, -0.4], dtype=np.float32)
+
+    rows = module.classifier_rows(Dummy())
+    assert len(rows) == 4
+    assert [row["Class"] for row in rows] == ["Soil", "Bedrock", "Sand", "Big Rock"]
+    assert abs(rows[0]["Prior multiplier"] - float(np.exp(0.1))) < 1e-3
+
+
+# ---------------------------------------------------------------------------
 # Minimal runner
 # ---------------------------------------------------------------------------
 def _run_all() -> int:

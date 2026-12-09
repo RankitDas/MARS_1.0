@@ -125,6 +125,84 @@ def test_app_segments_a_sample_frame() -> None:
     assert any("Predicted class distribution" in sub.value for sub in at.subheader)
 
 
+def test_the_app_reports_clahe_and_the_classifier() -> None:
+    """The sidebar must name the enhancement and the classifier.
+
+    The production model is the CLAHE one, so the sidebar has to state that
+    the histogram enhancement is applied and that the label-prior correction
+    (the classifier) is active - including the per-class offsets.
+    """
+    at = _app_test()
+    if at is None:
+        print("  SKIP  streamlit is not installed")
+        return
+    if not _has_checkpoint():
+        print("  SKIP  no trained checkpoint available")
+        return
+
+    at.run()
+    assert not at.exception, [str(e) for e in at.exception]
+
+    sidebar_text = " ".join(
+        [m.value for m in at.sidebar.markdown]
+        + [c.value for c in at.sidebar.caption]
+    )
+    assert "CLAHE" in sidebar_text, sidebar_text
+    assert "classifier" in sidebar_text.lower(), sidebar_text
+    assert "label-prior correction" in sidebar_text.lower(), sidebar_text
+    # The per-class offsets of the classifier are shown in a table.
+    assert len(list(at.sidebar.dataframe)) >= 1, "the classifier offsets are missing"
+
+
+def test_the_app_segments_a_clahe_sample_without_enhancing_it_twice() -> None:
+    """A stored CLAHE frame must reach the network enhanced exactly once.
+
+    The app used to load the stored (already enhanced) PNG and hand it to
+    the inference path, which enhanced it a second time - that changed the
+    pixels by up to 62 levels and corrupted a quarter of the mask.
+    """
+    at = _app_test()
+    if at is None:
+        print("  SKIP  streamlit is not installed")
+        return
+    if not _has_checkpoint():
+        print("  SKIP  no trained checkpoint available")
+        return
+    if not (ROOT / "clahe_dataset" / "split_manifest.csv").exists():
+        print("  SKIP  the CLAHE dataset is not built on this machine")
+        return
+
+    at.run()
+    assert not at.exception, [str(e) for e in at.exception]
+
+    radios = list(at.radio)
+    if not radios:
+        print("  SKIP  the app has no source selector")
+        return
+    radios[0].set_value("Use a sample frame")
+    at.run()
+    assert not at.exception, [str(e) for e in at.exception]
+
+    sample_sets = [sb for sb in at.selectbox if sb.label == "Sample set"]
+    if not sample_sets:
+        print("  SKIP  the app has no sample-set selector")
+        return
+    target = "CLAHE frames (histogram-fixed)"
+    if target not in sample_sets[0].options:
+        print("  SKIP  the CLAHE sample set is empty on this machine")
+        return
+
+    sample_sets[0].set_value(target)
+    at.run()
+    assert not at.exception, [str(e) for e in at.exception]
+
+    # The raw frame, the network input and the mask are all shown.
+    assert len(list(at.image)) >= 3, "the CLAHE result is incomplete"
+    # And the app proves that the network input is the stored enhanced frame.
+    messages = " ".join(s.value for s in at.success)
+    assert "bit-identical" in messages, messages
+
+
 def test_app_reports_a_missing_checkpoint_instead_of_crashing() -> None:
     """Without a checkpoint the app must explain the problem, not explode.
 
